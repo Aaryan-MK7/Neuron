@@ -4,14 +4,17 @@
 
 Self-hosted AI inference infrastructure for connecting model runtimes, making routing decisions explainable, and evaluating latency, throughput, GPU pressure, and cache reuse.
 
-> **Status: In development — architecture baseline only.** This repository currently contains this README, not an inference gateway, dashboard, SDK, or deployable release. Components, interfaces, layouts, and operational behavior below describe the intended implementation. No benchmark results or performance improvements are claimed.
+> **Status: In development — runnable scaffold, not an inference product.** A loopback-only Go status service, tested routing/admission foundations, and React development console are implemented. Inference, authentication, durable storage, and runtime integration remain unimplemented. No benchmark results or performance improvements are claimed.
 
-**Design baseline:** v0.1 · 2026-12-08
+**Design revision:** v0.2 · 2026-12-08 · service version `0.2.0-dev`
 
 **First usable target:** one Go gateway routing streaming text-generation requests to explicitly registered runtime replicas.
 
 ## Contents
 
+- [Implemented scaffold](#implemented-scaffold)
+- [Local development](#local-development)
+- [Scaffold verification](#scaffold-verification)
 - [Product scope](#product-scope)
 - [Architecture](#architecture)
 - [Request lifecycle](#request-lifecycle)
@@ -29,6 +32,58 @@ Self-hosted AI inference infrastructure for connecting model runtimes, making ro
 - [Proposed repository layout](#proposed-repository-layout)
 - [Relationship to Nexus](#relationship-to-nexus)
 - [Architecture decisions and evolution](#architecture-decisions-and-evolution)
+
+## Implemented scaffold
+
+- **Service:** `neuron serve`, `neuron version`, and `neuron config check`; finite validated HTTP/shutdown timeouts, JSON process logs, and graceful shutdown.
+- **HTTP:** `GET /healthz`, `/version`, and `/api/v1/status` report `service: "neuron"`, `live: true`, `ready: false`, and `status: "development"`. `/readyz` returns `503 not_ready`. Inference/control operations and metrics return `501`; no inference or configuration writes are accepted.
+- **Primitives:** a bounded concurrency semaphore with cancellation and idempotent release; copy-safe replica snapshots; pure eligibility/least-outstanding selection with stable rotating ties. Selection validates exact deployment identity, scope, capabilities, labels, freshness, drain/circuit state, and capacity.
+- **Console:** a React/TypeScript status view with manual refresh, bounded requests, outage/recovery handling, responsive layout, and explicit implemented/deferred lists. It reads the actual backend and never invents replicas, metrics, or generation results.
+- **Verification:** Go unit/race and executable integration tests, frontend unit/type checks, real-browser tests, Make targets, and a Linux CI workflow.
+
+The semaphore is **not** a FIFO queue, fairness policy, or bounded pending-request queue. The router is a pure selector: it does **not** atomically reserve capacity or dispatch requests. Runtime/store packages expose provisional interfaces, not adapters or SQLite implementations. Metrics, traces, health polling, authentication, streaming, and cache affinity are deferred.
+
+The architecture sections after these development instructions describe the **target system**, not additional shipped behavior.
+
+## Local development
+
+Requires Go **1.27+**, Node **22.12+**, npm, and Make. Use a Go installation on `PATH`, or supply `GO=/absolute/path/to/go` to Make. No model runtime, GPU, database, or credentials are required for this scaffold.
+
+From the repository root:
+
+```sh
+make web-install build
+./bin/neuron config check
+./bin/neuron version
+./bin/neuron serve
+```
+
+In a second terminal, run `make web-dev` and open **http://127.0.0.1:5173**. The backend defaults to **127.0.0.1:8080**. A live backend must still display **Not ready**.
+
+For custom ports, start the backend with `NEURON_LISTEN=127.0.0.1:8082 ./bin/neuron serve` and the console with `NEURON_API_TARGET=http://127.0.0.1:8082 npm --prefix web run dev -- --port 5175`.
+
+Available timeout settings are `NEURON_READ_HEADER_TIMEOUT`, `NEURON_READ_TIMEOUT`, `NEURON_WRITE_TIMEOUT`, `NEURON_IDLE_TIMEOUT`, and `NEURON_SHUTDOWN_TIMEOUT`. Values are positive Go durations up to `5m`; header timeout must not exceed read timeout. Defaults are `5s`, `10s`, `10s`, `30s`, and `5s`, respectively.
+
+Backend listeners require literal loopback IPs and explicit ports. Vite dev/preview listeners reject public-host overrides, and the API target must be a loopback HTTP origin with an explicit port and no credentials, path, query, or fragment. These restrictions do **not** implement authentication; do not publish or reverse-proxy this development service.
+
+`npm --prefix web run build` checks TypeScript and creates `web/dist`. `npm --prefix web run preview` serves those assets locally on port **4173**, using the same API-target setting. Preview is a verification server, not a production deployment.
+
+## Scaffold verification
+
+Install dependencies and Playwright's Chromium once, then run the complete repeatable checks:
+
+```sh
+make web-install
+npm exec --prefix web -- playwright install chromium
+make check integration
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...
+```
+
+`make check` checks Go formatting, vets/builds the service, runs uncached Go tests with the race detector, and runs frontend unit tests, TypeScript checks, and production builds. `make integration` runs the executable integration package and the browser suite. The race detector requires a supported native Go/C toolchain. On Linux, Playwright may require `playwright install --with-deps chromium`; CI installs those dependencies.
+
+If Chrome is already installed, `PLAYWRIGHT_CHANNEL=chrome make integration` uses it instead. `make fmt` formats Go sources; `make test` runs Go tests without the race detector.
+
+Executable tests build and launch the real service on isolated loopback ports and verify HTTP contracts, configuration rejection, and graceful process shutdown. Browser tests launch the real backend and Vite, check status/refresh, 1440/390/320px layouts, backend outage/restart, invalid readiness responses, and production preview. Processes and temporary binaries are cleaned up. These tests do **not** validate inference, runtime compatibility, or GPU behavior.
 
 ## Product scope
 
@@ -225,7 +280,7 @@ Configuration writes commit before a new immutable snapshot is published. Each r
 
 ## Proposed interfaces
 
-**These routes are design contracts, not implemented endpoints.**
+**These are target contracts.** Only the development status/readiness routes described above exist with scaffold semantics; inference, control, and metrics functionality below remains deferred.
 
 ### Inference surface
 
@@ -309,7 +364,7 @@ Operational expectations:
 - Expose readiness separately from liveness so an unavailable model does not trigger a process-restart loop.
 - Document supported runtime versions and deployment resource limits with the first runnable release.
 
-**There are no installation or startup commands yet.** Add only commands exercised against checked-in code; illustrative package layouts below are not existing modules.
+The local scaffold startup commands are documented above. A production installation, authenticated deployment, embedded dashboard, SQLite volume, and runtime-backed serving are not implemented yet.
 
 ## Validation and benchmarks
 
@@ -339,6 +394,8 @@ Use a pinned, generated or explicitly redistributable workload without real priv
 **No numerical latency, throughput, availability, or cache-hit target is a measured result today.** Set release budgets after a working baseline is measured on documented hardware.
 
 ## Implementation milestones
+
+The v0.2 scaffold establishes package boundaries and local verification before milestone 1. None of the product milestones below is complete.
 
 ### 1. Observable single-runtime proxy
 
@@ -382,7 +439,7 @@ bench/                     # Reproducible workloads and reports
 tests/                     # Contract, integration, fault tests
 ```
 
-This is an intended package boundary, not a list of files currently present.
+This is the target layout. The command, internal packages, `web/`, and `tests/integration/` now exist with the limited scaffold behavior described above. The comments describe their intended eventual responsibilities; `bench/`, runtime implementations, SQLite migrations, and product fault/benchmark harnesses do not exist yet.
 
 ## Relationship to Nexus
 
@@ -419,4 +476,5 @@ Do not silently turn a proposed API into documentation for a different implement
 
 ### Design history
 
+- **v0.2 · 2026-12-08:** runnable loopback-only development service and console; tested admission/registry/router primitives; explicit fail-closed readiness; repeatable Go/frontend/browser validation and CI. No change to the target product architecture or inference guarantees.
 - **v0.1 · 2026-12-08:** initial documentation-only baseline; modular gateway, runtime adapters, conservative streaming/retry semantics, and staged cache-aware optimization.

@@ -1,0 +1,15 @@
+/bin/
+/build/
+*.test
+coverage.out
+/web/node_modules/
+/web/dist/
+/web/playwright-report/
+/web/test-results/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.sqlite*
+.DS_Store
